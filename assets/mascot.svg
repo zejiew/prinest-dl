@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="skyBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#E0F4FF"/>
+      <stop offset="55%" stop-color="#7DD3FC"/>
+      <stop offset="100%" stop-color="#0EA5E9"/>
+    </linearGradient>
+    <linearGradient id="hairGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#7DD3FC"/>
+      <stop offset="100%" stop-color="#0284C7"/>
+    </linearGradient>
+    <linearGradient id="ribbonGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#BAE6FD"/>
+    </linearGradient>
+  </defs>
+  <!-- Outer soft sky badge -->
+  <circle cx="64" cy="64" r="60" fill="url(#skyBg)" stroke="#FFFFFF" stroke-width="4"/>
+  <!-- Sparkles -->
+  <path d="M22 30 L24 24 L26 30 L32 32 L26 34 L24 40 L22 34 L16 32 Z" fill="#FFFFFF" opacity="0.95"/>
+  <path d="M104 26 L105.5 21 L107 26 L112 27.5 L107 29 L105.5 34 L104 29 L99 27.5 Z" fill="#FEF08A" opacity="0.95"/>
+  <circle cx="106" cy="92" r="3" fill="#FFFFFF" opacity="0.85"/>
+  <!-- Back hair -->
+  <path d="M28 58 C24 84, 30 105, 42 110 L86 110 C98 105, 104 84, 100 58 C96 32, 32 32, 28 58 Z" fill="url(#hairGrad)"/>
+  <!-- Shoulders / Collar -->
+  <path d="M36 112 C42 96, 86 96, 92 112 C82 118, 46 118, 36 112 Z" fill="#FFFFFF"/>
+  <path d="M46 100 L64 114 L82 100" fill="none" stroke="#38BDF8" stroke-width="3" stroke-linecap="round"/>
+  <!-- Cute ribbon -->
+  <polygon points="64,104 52,98 52,110" fill="#38BDF8"/>
+  <polygon points="64,104 76,98 76,110" fill="#0EA5E9"/>
+  <circle cx="64" cy="104" r="4" fill="#FEF08A" stroke="#FFFFFF" stroke-width="1.5"/>
+  <!-- Face -->
+  <path d="M38 62 C38 86, 48 96, 64 96 C80 96, 90 86, 90 62 C90 42, 38 42, 38 62 Z" fill="#FFF1EB"/>
+  <!-- Blush -->
+  <ellipse cx="47" cy="76" rx="6" ry="3.2" fill="#FDA4AF" opacity="0.65"/>
+  <ellipse cx="81" cy="76" rx="6" ry="3.2" fill="#FDA4AF" opacity="0.65"/>
+  <!-- Anime Eyes -->
+  <g>
+    <ellipse cx="51" cy="67" rx="5.8" ry="7.2" fill="#0C4A6E"/>
+    <ellipse cx="51" cy="68.5" rx="4.5" ry="5" fill="#0284C7"/>
+    <circle cx="49" cy="64" r="2.2" fill="#FFFFFF"/>
+    <circle cx="53" cy="70.5" r="1.1" fill="#FFFFFF"/>
+    <path d="M44 61 Q51 57 57 61" fill="none" stroke="#0C4A6E" stroke-width="2.2" stroke-linecap="round"/>
+  </g>
+  <g>
+    <ellipse cx="77" cy="67" rx="5.8" ry="7.2" fill="#0C4A6E"/>
+    <ellipse cx="77" cy="68.5" rx="4.5" ry="5" fill="#0284C7"/>
+    <circle cx="75" cy="64" r="2.2" fill="#FFFFFF"/>
+    <circle cx="79" cy="70.5" r="1.1" fill="#FFFFFF"/>
+    <path d="M71 61 Q77 57 84 61" fill="none" stroke="#0C4A6E" stroke-width="2.2" stroke-linecap="round"/>
+  </g>
+  <!-- Cute cat-like smile -->
+  <path d="M59 80 Q61.5 83 64 80 Q66.5 83 69 80" fill="none" stroke="#E11D48" stroke-width="1.8" stroke-linecap="round"/>
+  <!-- Bangs / Front hair -->
+  <path d="M32 58 C34 32, 94 32, 96 58 C92 48, 86 46, 82 58 C78 46, 72 44, 67 57 C62 43, 55 44, 50 58 C45 46, 38 48, 32 58 Z" fill="#38BDF8"/>
+  <!-- Hair highlight -->
+  <path d="M44 43 Q64 36 84 43" fill="none" stroke="#E0F2FE" stroke-width="3" stroke-linecap="round" opacity="0.85"/>
+  <!-- Star Hairpin -->
+  <polygon points="86,44 88,49 93,49 89,52 90.5,57 86,54 81.5,57 83,52 79,49 84,49" fill="#FEF08A" stroke="#F59E0B" stroke-width="1"/>
+</svg>
