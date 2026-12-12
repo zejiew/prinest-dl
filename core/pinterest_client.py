@@ -371,7 +371,11 @@ class PinterestClient:
                     source_title="Pinterest 精选推送 (News Hub)",
                     error="该 News Hub 精选页面需要登录 Pinterest 账号后才能访问。",
                 )
-            # Try NewsHubDetailsResource first
+            # Try HTML __PWS_DATA__ / __PWS_INITIAL_PROPS__ extraction with logged-in session first
+            html_res = self._fetch_html_pins(text, default_title="Pinterest 精选推送 (News Hub)")
+            if html_res.pins:
+                return html_res
+            # Try NewsHubDetailsResource API
             if news_id:
                 try:
                     res = self._try_news_hub_api(news_id, parsed.path, parsed.query, bookmark)
@@ -502,6 +506,71 @@ class PinterestClient:
             return FetchResult(pins=pins, bookmark=next_bm, source_title=f"用户: {username}")
         except Exception:
             return FetchResult(use_web_fallback=True, source_title=username)
+
+    def _fetch_html_pins(self, url: str, default_title: str = "Pinterest 页面") -> FetchResult:
+        """Extract pins from embedded JSON scripts or pinimg URLs in an authenticated HTML response."""
+        try:
+            resp = self.session.get(url, timeout=20)
+            if resp.status_code != 200:
+                return FetchResult(error=f"HTTP {resp.status_code}")
+            html = resp.text
+            pins: list[PinItem] = []
+            seen: set[str] = set()
+
+            for script_id in ("__PWS_INITIAL_PROPS__", "__PWS_DATA__"):
+                m = re.search(
+                    rf'<script[^>]*id="{script_id}"[^>]*>(.*?)</script>',
+                    html,
+                    re.S,
+                )
+                if not m:
+                    continue
+                try:
+                    data = json.loads(m.group(1))
+                    self._collect_pins_recursive(data, pins, seen)
+                except Exception:
+                    pass
+
+            if not pins:
+                for raw_u in re.findall(
+                    r'https://i\.pinimg\.com/(?:originals|736x|564x|474x|236x)/[a-zA-Z0-9/_.-]+\.(?:jpg|jpeg|png|webp|gif)',
+                    html,
+                ):
+                    orig = upgrade_pinimg_url(raw_u, "originals")
+                    if orig in seen or "75x75" in raw_u:
+                        continue
+                    seen.add(orig)
+                    pins.append(
+                        PinItem(
+                            pin_id=str(abs(hash(orig)) % 10_000_000),
+                            title="",
+                            thumb_url=upgrade_pinimg_url(raw_u, "474x"),
+                            preview_url=upgrade_pinimg_url(raw_u, "736x"),
+                            original_url=orig,
+                        )
+                    )
+
+            title_m = re.search(r"<title>(.*?)</title>", html, re.S)
+            title = title_m.group(1).replace(" | Pinterest", "").strip() if title_m else default_title
+            return FetchResult(pins=pins, source_title=title or default_title)
+        except Exception as e:
+            return FetchResult(error=str(e))
+
+    def _collect_pins_recursive(
+        self, obj: Any, out: list[PinItem], seen: set[str]
+    ) -> None:
+        if isinstance(obj, dict):
+            if "images" in obj and isinstance(obj["images"], dict) and obj.get("id"):
+                pin = _extract_pin_from_dict(obj)
+                if pin and pin.pin_id not in seen:
+                    seen.add(pin.pin_id)
+                    out.append(pin)
+                return
+            for v in obj.values():
+                self._collect_pins_recursive(v, out, seen)
+        elif isinstance(obj, list):
+            for item in obj:
+                self._collect_pins_recursive(item, out, seen)
 
     def _try_news_hub_api(
         self, news_id: str, path: str, query: str, bookmark: str | None = None

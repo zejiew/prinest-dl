@@ -37,8 +37,12 @@ def get_profile_storage_dir() -> Path:
     return target
 
 
+def get_cookies_file_path() -> Path:
+    return get_profile_storage_dir().parent / "cookies.json"
+
+
 class CookieBridge(QObject):
-    """Tracks cookies from QWebEngineProfile and exports them for requests.Session."""
+    """Tracks cookies from QWebEngineProfile and persists them for requests.Session."""
 
     auth_changed = Signal(bool)
 
@@ -48,7 +52,39 @@ class CookieBridge(QObject):
         self._store = profile.cookieStore()
         self._store.cookieAdded.connect(self._on_cookie_added)
         self._store.cookieRemoved.connect(self._on_cookie_removed)
+        self._load_persisted_cookies()
         self._store.loadAllCookies()
+
+    def _load_persisted_cookies(self) -> None:
+        path = get_cookies_file_path()
+        if not path.exists():
+            return
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, list):
+                for item in data:
+                    if isinstance(item, dict) and item.get("name"):
+                        domain = str(item.get("domain") or ".pinterest.com")
+                        cpath = str(item.get("path") or "/")
+                        name = str(item["name"])
+                        self._cookies[(domain, cpath, name)] = {
+                            "name": name,
+                            "value": str(item.get("value") or ""),
+                            "domain": domain,
+                            "path": cpath,
+                        }
+        except Exception:
+            pass
+
+    def _save_persisted_cookies(self) -> None:
+        path = get_cookies_file_path()
+        try:
+            path.write_text(
+                json.dumps(list(self._cookies.values()), ensure_ascii=False),
+                encoding="utf-8",
+            )
+        except Exception:
+            pass
 
     def _on_cookie_added(self, cookie: QNetworkCookie) -> None:
         domain = cookie.domain()
@@ -56,6 +92,9 @@ class CookieBridge(QObject):
             return
         name = bytes(cookie.name()).decode("utf-8", errors="ignore")
         value = bytes(cookie.value()).decode("utf-8", errors="ignore")
+        # Never let an unauthenticated WebView response overwrite an active _auth=1 session
+        if name == "_auth" and value != "1" and self.is_authenticated():
+            return
         path = cookie.path() or "/"
         key = (domain, path, name)
         was_auth = self.is_authenticated()
@@ -66,12 +105,16 @@ class CookieBridge(QObject):
             "path": path,
         }
         now_auth = self.is_authenticated()
+        if now_auth:
+            self._save_persisted_cookies()
         if name == "_auth" and now_auth != was_auth:
             self.auth_changed.emit(now_auth)
 
     def _on_cookie_removed(self, cookie: QNetworkCookie) -> None:
         domain = cookie.domain()
         name = bytes(cookie.name()).decode("utf-8", errors="ignore")
+        if name == "_auth" and self.is_authenticated():
+            return
         path = cookie.path() or "/"
         key = (domain, path, name)
         was_auth = self.is_authenticated()
@@ -92,6 +135,12 @@ class CookieBridge(QObject):
     def clear_all(self) -> None:
         self._store.deleteAllCookies()
         self._cookies.clear()
+        path = get_cookies_file_path()
+        if path.exists():
+            try:
+                path.unlink()
+            except Exception:
+                pass
         self.auth_changed.emit(False)
 
     def import_cookie_text(self, raw_text: str) -> int:
@@ -166,6 +215,7 @@ class CookieBridge(QObject):
             count += 1
 
         if self.is_authenticated():
+            self._save_persisted_cookies()
             self.auth_changed.emit(True)
         return count
 
