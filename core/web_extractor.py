@@ -320,9 +320,13 @@ class SystemBrowserLoginWorker(QThread):
                         for c in cookies
                         if "pinterest." in (c.get("domain") or "")
                     ]
-                    if any(
+                    has_auth = any(
                         c["name"] == "_auth" and c["value"] == "1" for c in pin_cookies
-                    ):
+                    )
+                    has_sess = any(
+                        c["name"] == "_pinterest_sess" and c["value"] for c in pin_cookies
+                    )
+                    if has_auth and has_sess:
                         self.cookies_captured.emit(pin_cookies)
                         return
                 except Exception:

@@ -86,7 +86,12 @@ class AccountBoardsWorker(QThread):
             boards = self.client.get_user_boards(user.username) if user.is_logged_in else []
             self.completed.emit(user, boards, "")
         except Exception as e:
-            self.completed.emit(UserProfile(is_logged_in=False), [], str(e))
+            fallback_user = (
+                UserProfile(username="Pinterest User", full_name="已登录用户", is_logged_in=True)
+                if self.client.is_logged_in()
+                else UserProfile(is_logged_in=False)
+            )
+            self.completed.emit(fallback_user, [], str(e))
 
 
 class DownloadPinsWorker(QThread):
@@ -586,6 +591,9 @@ class MainWindow(QMainWindow):
         cookies = self.cookie_bridge.export_list()
         self.client.set_cookies(cookies)
         if self.client.is_logged_in():
+            self.account_lbl.setText("✦ 已登录（同步中...）")
+            self.btn_login.setText("切换账号")
+            self.btn_logout.setVisible(True)
             self._refresh_account_boards()
             if self._pending_retry_url:
                 url = self._pending_retry_url

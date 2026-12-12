@@ -112,15 +112,20 @@ class PinterestClient:
 
     def set_cookies(self, cookies: list[dict[str, Any]]) -> None:
         self.session.cookies.clear()
+        seen: set[tuple[str, str]] = set()
         for c in cookies:
             name = c.get("name")
             value = c.get("value")
             if not name or value is None:
                 continue
+            domain = c.get("domain") or ".pinterest.com"
+            if (name, domain) in seen:
+                continue
+            seen.add((name, domain))
             self.session.cookies.set(
                 name=name,
                 value=value,
-                domain=c.get("domain") or ".pinterest.com",
+                domain=domain,
                 path=c.get("path") or "/",
             )
 
@@ -136,14 +141,24 @@ class PinterestClient:
         ]
 
     def is_logged_in(self) -> bool:
-        return self.session.cookies.get("_auth") == "1"
+        return any(c.name == "_auth" and c.value == "1" for c in self.session.cookies)
 
     def _ensure_csrf(self) -> str:
-        csrf = self.session.cookies.get("csrftoken")
+        csrf = next(
+            (c.value for c in self.session.cookies if c.name == "csrftoken" and c.value),
+            "",
+        )
         if not csrf:
             try:
                 self.session.get("https://www.pinterest.com/", timeout=15)
-                csrf = self.session.cookies.get("csrftoken") or ""
+                csrf = next(
+                    (
+                        c.value
+                        for c in self.session.cookies
+                        if c.name == "csrftoken" and c.value
+                    ),
+                    "",
+                )
             except requests.RequestException:
                 csrf = ""
         return csrf
