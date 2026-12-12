@@ -92,8 +92,52 @@ def create_shared_profile(parent: QObject | None = None) -> tuple[QWebEngineProf
         "AppleWebKit/537.36 (KHTML, like Gecko) "
         "Chrome/131.0.0.0 Safari/537.36"
     )
+    settings = profile.settings()
+    settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, True)
+    settings.setAttribute(
+        QWebEngineSettings.WebAttribute.AllowWindowActivationFromJavaScript, True
+    )
     bridge = CookieBridge(profile, parent)
     return profile, bridge
+
+
+class PopupFriendlyWebView(QWebEngineView):
+    """QWebEngineView that supports OAuth popups (e.g., Continue with Google)."""
+
+    def __init__(
+        self, profile: QWebEngineProfile, parent: QWidget | None = None
+    ) -> None:
+        super().__init__(parent)
+        self._profile = profile
+        self._popups: list[QDialog] = []
+        self.settings().setAttribute(
+            QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, True
+        )
+        self.settings().setAttribute(
+            QWebEngineSettings.WebAttribute.AllowWindowActivationFromJavaScript, True
+        )
+
+    def createWindow(self, win_type: QWebEnginePage.WebWindowType) -> QWebEngineView:
+        popup_dlg = QDialog(self)
+        popup_dlg.setWindowTitle("账号授权登录 ✦ Prinest-DL")
+        popup_dlg.resize(540, 680)
+        v_layout = QVBoxLayout(popup_dlg)
+        v_layout.setContentsMargins(0, 0, 0, 0)
+
+        popup_view = PopupFriendlyWebView(self._profile, popup_dlg)
+        popup_page = QWebEnginePage(self._profile, popup_view)
+        popup_view.setPage(popup_page)
+        v_layout.addWidget(popup_view)
+
+        popup_page.windowCloseRequested.connect(popup_dlg.close)
+        popup_dlg.finished.connect(
+            lambda _=0, d=popup_dlg: self._popups.remove(d)
+            if d in self._popups
+            else None
+        )
+        self._popups.append(popup_dlg)
+        popup_dlg.show()
+        return popup_view
 
 
 class PinterestLoginDialog(QDialog):
@@ -141,7 +185,7 @@ class PinterestLoginDialog(QDialog):
         h_layout.addWidget(btn_done)
         layout.addWidget(header)
 
-        self.web = QWebEngineView(self)
+        self.web = PopupFriendlyWebView(profile, self)
         page = QWebEnginePage(profile, self.web)
         self.web.setPage(page)
         self.web.load(QUrl("https://www.pinterest.com/login/"))
