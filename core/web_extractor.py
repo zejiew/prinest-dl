@@ -1,10 +1,16 @@
 import json
 import os
 import re
+import shutil
+import socket
+import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QByteArray, QObject, QTimer, QUrl, Signal, Qt
+import requests
+import websocket
+from PySide6.QtCore import QByteArray, QObject, QThread, QTimer, QUrl, Signal, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtNetwork import QNetworkCookie
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings
@@ -131,17 +137,32 @@ class CookieBridge(QObject):
                         }
                     )
 
+        count = self.import_cookies_list(parsed)
+        return count
+
+    def import_cookies_list(self, parsed: list[dict[str, Any]]) -> int:
         count = 0
         for item in parsed:
+            name = str(item.get("name") or "")
+            value = str(item.get("value") or "")
+            if not name:
+                continue
+            domain = str(item.get("domain") or ".pinterest.com")
+            path = str(item.get("path") or "/")
             c = QNetworkCookie(
-                QByteArray(item["name"].encode("utf-8")),
-                QByteArray(item["value"].encode("utf-8")),
+                QByteArray(name.encode("utf-8")),
+                QByteArray(value.encode("utf-8")),
             )
-            c.setDomain(item["domain"])
-            c.setPath(item["path"])
+            c.setDomain(domain)
+            c.setPath(path)
             c.setSecure(True)
             self._store.setCookie(c, QUrl("https://www.pinterest.com/"))
-            self._cookies[(item["domain"], item["path"], item["name"])] = item
+            self._cookies[(domain, path, name)] = {
+                "name": name,
+                "value": value,
+                "domain": domain,
+                "path": path,
+            }
             count += 1
 
         if self.is_authenticated():
@@ -213,6 +234,115 @@ class PopupFriendlyWebView(QWebEngineView):
         return popup_view
 
 
+def find_system_chromium() -> str | None:
+    """Find installed Google Chrome or Microsoft Edge executable."""
+    candidates = [
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"),
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+        shutil.which("chrome") or "",
+        shutil.which("msedge") or "",
+    ]
+    for path in candidates:
+        if path and os.path.exists(path):
+            return path
+    return None
+
+
+class SystemBrowserLoginWorker(QThread):
+    """Launches system Chrome/Edge with CDP to support Google OAuth login."""
+
+    cookies_captured = Signal(list)
+    failed = Signal(str)
+
+    def __init__(self, browser_exe: str, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self.browser_exe = browser_exe
+        self._stop_flag = False
+
+    def stop(self) -> None:
+        self._stop_flag = True
+
+    def run(self) -> None:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+
+        profile_dir = get_profile_storage_dir().parent / "browser_login_profile"
+        profile_dir.mkdir(parents=True, exist_ok=True)
+
+        proc = subprocess.Popen(
+            [
+                self.browser_exe,
+                f"--remote-debugging-port={port}",
+                f"--user-data-dir={profile_dir}",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "https://www.pinterest.com/login/",
+            ]
+        )
+        try:
+            ws_url = None
+            for _ in range(30):
+                if self._stop_flag or proc.poll() is not None:
+                    return
+                try:
+                    r = requests.get(f"http://127.0.0.1:{port}/json/list", timeout=1)
+                    tabs = r.json()
+                    if tabs:
+                        ws_url = tabs[0].get("webSocketDebuggerUrl")
+                        if ws_url:
+                            break
+                except Exception:
+                    pass
+                time.sleep(0.3)
+
+            if not ws_url:
+                self.failed.emit("未能连接到系统浏览器调试端口，请关闭所有已打开的独立登录窗口后重试。")
+                return
+
+            while not self._stop_flag and proc.poll() is None:
+                try:
+                    ws = websocket.create_connection(ws_url, timeout=3)
+                    ws.send(json.dumps({"id": 1, "method": "Network.getAllCookies"}))
+                    res = json.loads(ws.recv())
+                    ws.close()
+                    cookies = res.get("result", {}).get("cookies", [])
+                    pin_cookies = [
+                        {
+                            "name": c.get("name", ""),
+                            "value": c.get("value", ""),
+                            "domain": c.get("domain", ".pinterest.com"),
+                            "path": c.get("path", "/"),
+                        }
+                        for c in cookies
+                        if "pinterest." in (c.get("domain") or "")
+                    ]
+                    if any(
+                        c["name"] == "_auth" and c["value"] == "1" for c in pin_cookies
+                    ):
+                        self.cookies_captured.emit(pin_cookies)
+                        return
+                except Exception:
+                    # Tab might have navigated/closed; refresh ws_url
+                    try:
+                        r = requests.get(f"http://127.0.0.1:{port}/json/list", timeout=1)
+                        tabs = r.json()
+                        if tabs:
+                            ws_url = tabs[0].get("webSocketDebuggerUrl") or ws_url
+                    except Exception:
+                        pass
+                time.sleep(1.2)
+
+            if not self._stop_flag:
+                self.failed.emit("登录窗口已关闭，未检测到登录状态。")
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+
+
 class PinterestLoginDialog(QDialog):
     """Embedded Chromium login dialog for Pinterest."""
 
@@ -242,10 +372,20 @@ class PinterestLoginDialog(QDialog):
         )
         h_layout = QHBoxLayout(header)
         h_layout.setContentsMargins(16, 8, 16, 8)
-        lbl = QLabel("✨ 请在下方登录你的 Pinterest 账号（支持 Google / 邮箱登录）")
-        lbl.setStyleSheet("color: white; font-size: 13px; font-weight: bold;")
+        lbl = QLabel("✨ 邮箱/扫码可直接登录；Google 账号请点右侧「用 Chrome/Edge 登录」")
+        lbl.setStyleSheet("color: white; font-size: 12px; font-weight: bold;")
         h_layout.addWidget(lbl)
         h_layout.addStretch()
+
+        self.btn_sys_browser = QPushButton("🌐 用 Chrome/Edge 登录")
+        self.btn_sys_browser.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_sys_browser.setStyleSheet(
+            "QPushButton { background: #FEF08A; color: #0C4A6E; border-radius: 14px; "
+            "padding: 6px 12px; font-weight: bold; font-size: 12px; }"
+            "QPushButton:hover { background: #FDE047; }"
+        )
+        self.btn_sys_browser.clicked.connect(self._start_system_browser_login)
+        h_layout.addWidget(self.btn_sys_browser)
 
         btn_cookie = QPushButton("📥 导入 Cookie")
         btn_cookie.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -275,6 +415,40 @@ class PinterestLoginDialog(QDialog):
         layout.addWidget(self.web, 1)
 
         self.cookie_bridge.auth_changed.connect(self._on_auth_changed)
+        self._sys_worker: SystemBrowserLoginWorker | None = None
+
+    def _start_system_browser_login(self) -> None:
+        exe = find_system_chromium()
+        if not exe:
+            QMessageBox.warning(
+                self,
+                "未找到浏览器",
+                "未检测到 Chrome 或 Microsoft Edge，请使用左侧邮箱/扫码登录或「导入 Cookie」。",
+            )
+            return
+        self.btn_sys_browser.setEnabled(False)
+        self.btn_sys_browser.setText("⏳ 等待浏览器登录...")
+        self._sys_worker = SystemBrowserLoginWorker(exe, self)
+        self._sys_worker.cookies_captured.connect(self._on_sys_cookies_captured)
+        self._sys_worker.failed.connect(self._on_sys_login_failed)
+        self._sys_worker.start()
+
+    def _on_sys_cookies_captured(self, cookies: list[dict[str, Any]]) -> None:
+        self.cookie_bridge.import_cookies_list(cookies)
+        if not self._finished_notified:
+            self._finished_notified = True
+            self._finish_login()
+
+    def _on_sys_login_failed(self, msg: str) -> None:
+        self.btn_sys_browser.setEnabled(True)
+        self.btn_sys_browser.setText("🌐 用 Chrome/Edge 登录")
+        QMessageBox.information(self, "登录提示", msg)
+
+    def closeEvent(self, event) -> None:
+        if self._sys_worker and self._sys_worker.isRunning():
+            self._sys_worker.stop()
+            self._sys_worker.wait(1500)
+        super().closeEvent(event)
 
     def _open_cookie_import(self) -> None:
         dlg = QDialog(self)

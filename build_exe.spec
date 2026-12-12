@@ -10,6 +10,7 @@ a = Analysis(
         'PySide6.QtSvgWidgets',
         'PySide6.QtWebEngineWidgets',
         'PySide6.QtWebEngineCore',
+        'websocket',
     ],
     hookspath=[],
     hooksconfig={},
