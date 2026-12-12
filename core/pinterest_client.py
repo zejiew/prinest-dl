@@ -256,7 +256,7 @@ class PinterestClient:
             options: dict[str, Any] = {
                 "username": username,
                 "page_size": 50,
-                "field_set_key": "profile_board_grid_item",
+                "field_set_key": "grid_item",
                 "privacy_filter": "all",
                 "sort": "last_pinned_to",
             }
@@ -371,10 +371,6 @@ class PinterestClient:
                     source_title="Pinterest 精选推送 (News Hub)",
                     error="该 News Hub 精选页面需要登录 Pinterest 账号后才能访问。",
                 )
-            # Try HTML __PWS_DATA__ / __PWS_INITIAL_PROPS__ extraction with logged-in session first
-            html_res = self._fetch_html_pins(text, default_title="Pinterest 精选推送 (News Hub)")
-            if html_res.pins:
-                return html_res
             # Try NewsHubDetailsResource API
             if news_id:
                 try:
@@ -383,10 +379,23 @@ class PinterestClient:
                         return res
                 except Exception:
                     pass
+            # Try HTML __PWS_DATA__ / __PWS_INITIAL_PROPS__ extraction
+            html_res = self._fetch_html_pins(text, default_title="Pinterest 精选推送 (News Hub)")
+            if html_res.pins:
+                return html_res
+            # Fallback to UserHomefeedResource (e.g. landing_page=hf redirects to Homefeed)
+            hf_res = self._fetch_homefeed(bookmark=bookmark)
+            if hf_res.pins:
+                return hf_res
             return FetchResult(
                 use_web_fallback=True,
                 source_title="Pinterest 精选推送 (News Hub)",
             )
+
+        # 2.5 Homefeed root URL
+        if path == "" or path == "/":
+            if self.is_logged_in():
+                return self._fetch_homefeed(bookmark=bookmark)
 
         # 3. Single Pin URL (/pin/<id>/)
         m_pin = re.match(r"^/pin/(\d+)", path)
@@ -571,6 +580,33 @@ class PinterestClient:
         elif isinstance(obj, list):
             for item in obj:
                 self._collect_pins_recursive(item, out, seen)
+
+    def _fetch_homefeed(self, bookmark: str | None = None) -> FetchResult:
+        options: dict[str, Any] = {
+            "page_size": 30,
+            "field_set_key": "react_grid_pin",
+        }
+        if bookmark:
+            options["bookmarks"] = [bookmark]
+        try:
+            data = self._resource_get(
+                "UserHomefeedResource",
+                options,
+                source_url="/",
+                pws_handler="www/index.js",
+            )
+            rr = data.get("resource_response") or {}
+            pins = []
+            for item in rr.get("data") or []:
+                pin = _extract_pin_from_dict(item)
+                if pin:
+                    pins.append(pin)
+            next_bm = rr.get("bookmark")
+            if next_bm == "-end-":
+                next_bm = None
+            return FetchResult(pins=pins, bookmark=next_bm, source_title="Pinterest 精选推荐 (Homefeed)")
+        except Exception as e:
+            return FetchResult(error=f"获取推荐流失败: {e}")
 
     def _try_news_hub_api(
         self, news_id: str, path: str, query: str, bookmark: str | None = None
