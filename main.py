@@ -1,5 +1,9 @@
 import os
 import sys
+
+# Disable FedCM so Google OAuth falls back to standard popup window in QtWebEngine
+os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--disable-features=FedCm")
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication

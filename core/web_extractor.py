@@ -1,14 +1,24 @@
+import json
 import os
 import re
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QObject, QTimer, QUrl, Signal, Qt
+from PySide6.QtCore import QByteArray, QObject, QTimer, QUrl, Signal, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtNetwork import QNetworkCookie
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
-from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QDialog,
+    QHBoxLayout,
+    QLabel,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 from core.models import PinItem
 from core.pinterest_client import upgrade_pinimg_url
@@ -78,6 +88,66 @@ class CookieBridge(QObject):
         self._cookies.clear()
         self.auth_changed.emit(False)
 
+    def import_cookie_text(self, raw_text: str) -> int:
+        """Import cookies from JSON array (Cookie-Editor) or raw 'k=v; k2=v2' header."""
+        text = (raw_text or "").strip()
+        if not text:
+            return 0
+
+        parsed: list[dict[str, str]] = []
+        if text.startswith("[") or text.startswith("{"):
+            try:
+                data = json.loads(text)
+                if isinstance(data, dict):
+                    parsed = [
+                        {"name": str(k), "value": str(v), "domain": ".pinterest.com", "path": "/"}
+                        for k, v in data.items()
+                    ]
+                elif isinstance(data, list):
+                    for item in data:
+                        if isinstance(item, dict) and item.get("name"):
+                            parsed.append(
+                                {
+                                    "name": str(item["name"]),
+                                    "value": str(item.get("value", "")),
+                                    "domain": str(item.get("domain") or ".pinterest.com"),
+                                    "path": str(item.get("path") or "/"),
+                                }
+                            )
+            except json.JSONDecodeError:
+                return 0
+        else:
+            # Parse raw Cookie header string: "a=1; b=2"
+            for part in text.split(";"):
+                part = part.strip()
+                if "=" in part:
+                    k, v = part.split("=", 1)
+                    parsed.append(
+                        {
+                            "name": k.strip(),
+                            "value": v.strip(),
+                            "domain": ".pinterest.com",
+                            "path": "/",
+                        }
+                    )
+
+        count = 0
+        for item in parsed:
+            c = QNetworkCookie(
+                QByteArray(item["name"].encode("utf-8")),
+                QByteArray(item["value"].encode("utf-8")),
+            )
+            c.setDomain(item["domain"])
+            c.setPath(item["path"])
+            c.setSecure(True)
+            self._store.setCookie(c, QUrl("https://www.pinterest.com/"))
+            self._cookies[(item["domain"], item["path"], item["name"])] = item
+            count += 1
+
+        if self.is_authenticated():
+            self.auth_changed.emit(True)
+        return count
+
 
 def create_shared_profile(parent: QObject | None = None) -> tuple[QWebEngineProfile, CookieBridge]:
     storage = get_profile_storage_dir()
@@ -120,6 +190,7 @@ class PopupFriendlyWebView(QWebEngineView):
     def createWindow(self, win_type: QWebEnginePage.WebWindowType) -> QWebEngineView:
         popup_dlg = QDialog(self)
         popup_dlg.setWindowTitle("账号授权登录 ✦ Prinest-DL")
+        popup_dlg.setModal(True)
         popup_dlg.resize(540, 680)
         v_layout = QVBoxLayout(popup_dlg)
         v_layout.setContentsMargins(0, 0, 0, 0)
@@ -137,6 +208,8 @@ class PopupFriendlyWebView(QWebEngineView):
         )
         self._popups.append(popup_dlg)
         popup_dlg.show()
+        popup_dlg.raise_()
+        popup_dlg.activateWindow()
         return popup_view
 
 
@@ -174,6 +247,16 @@ class PinterestLoginDialog(QDialog):
         h_layout.addWidget(lbl)
         h_layout.addStretch()
 
+        btn_cookie = QPushButton("📥 导入 Cookie")
+        btn_cookie.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_cookie.setStyleSheet(
+            "QPushButton { background: rgba(255,255,255,0.25); color: white; border: 1px solid white; "
+            "border-radius: 14px; padding: 6px 12px; font-weight: bold; font-size: 12px; }"
+            "QPushButton:hover { background: rgba(255,255,255,0.4); }"
+        )
+        btn_cookie.clicked.connect(self._open_cookie_import)
+        h_layout.addWidget(btn_cookie)
+
         btn_done = QPushButton("已完成登录 ✦")
         btn_done.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_done.setStyleSheet(
@@ -192,6 +275,52 @@ class PinterestLoginDialog(QDialog):
         layout.addWidget(self.web, 1)
 
         self.cookie_bridge.auth_changed.connect(self._on_auth_changed)
+
+    def _open_cookie_import(self) -> None:
+        dlg = QDialog(self)
+        dlg.setWindowTitle("导入 Pinterest Cookie ✦")
+        dlg.resize(520, 340)
+        v = QVBoxLayout(dlg)
+        v.setContentsMargins(16, 16, 16, 16)
+        v.setSpacing(10)
+
+        tip = QLabel(
+            "如果第三方 Google 弹窗受限，可在 Chrome/Edge 登录 pinterest.com 后，\n"
+            "使用 Cookie-Editor 导出 JSON，或从开发者工具复制 Cookie 字符串粘贴到下方："
+        )
+        tip.setWordWrap(True)
+        tip.setStyleSheet("color: #0C4A6E; font-size: 12px; font-weight: 600;")
+        v.addWidget(tip)
+
+        edit = QPlainTextEdit()
+        edit.setPlaceholderText('粘贴 JSON 数组（Cookie-Editor 导出）或 "csrftoken=...; _pinterest_sess=...; _auth=1"')
+        v.addWidget(edit, 1)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        btn_ok = QPushButton("导入并登录 ✦")
+        btn_ok.setStyleSheet(
+            "QPushButton { background: #0EA5E9; color: white; border-radius: 12px; "
+            "padding: 8px 18px; font-weight: bold; }"
+        )
+        btn_row.addWidget(btn_ok)
+        v.addLayout(btn_row)
+
+        def do_import() -> None:
+            cnt = self.cookie_bridge.import_cookie_text(edit.toPlainText())
+            if cnt == 0:
+                QMessageBox.warning(dlg, "格式提示", "未能识别 Cookie 内容，请检查粘贴格式。")
+                return
+            dlg.accept()
+            if self.cookie_bridge.is_authenticated():
+                self._finish_login()
+            else:
+                QMessageBox.information(
+                    self, "已导入", f"已导入 {cnt} 条 Cookie，如已包含登录态请点击右上角「已完成登录」。"
+                )
+
+        btn_ok.clicked.connect(do_import)
+        dlg.exec()
 
     def _on_auth_changed(self, authed: bool) -> None:
         if authed and not self._finished_notified:
