@@ -4,7 +4,6 @@ from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, QThread, Signal
 from PySide6.QtGui import QIcon, QPixmap
-from PySide6.QtSvgWidgets import QSvgWidget
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -263,10 +262,20 @@ class MainWindow(QMainWindow):
         h_layout.setContentsMargins(18, 10, 18, 10)
         h_layout.setSpacing(14)
 
-        mascot_path = resource_path("assets/mascot.svg")
-        if os.path.exists(mascot_path):
-            mascot = QSvgWidget(mascot_path)
+        icon_path = resource_path("assets/app_icon.png")
+        if os.path.exists(icon_path):
+            mascot = QLabel()
             mascot.setFixedSize(62, 62)
+            mascot.setStyleSheet(
+                "background: #FFFFFF; border-radius: 14px; border: 2px solid rgba(255,255,255,0.9);"
+            )
+            pix = QPixmap(icon_path).scaled(
+                58, 58,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            mascot.setPixmap(pix)
+            mascot.setAlignment(Qt.AlignmentFlag.AlignCenter)
             h_layout.addWidget(mascot)
 
         title_col = QVBoxLayout()
